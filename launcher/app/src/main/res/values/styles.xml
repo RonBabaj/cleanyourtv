@@ -35,22 +35,71 @@
         <item name="android:drawablePadding">0dp</item>
     </style>
 
-    <style name="SettingsRow">
+    <!-- Launcher settings: rows and segmented controls inside two cards (activity_launcher_settings.xml). -->
+    <style name="SettingsText">
+        <item name="android:textColor">@drawable/pill_text</item>
+        <item name="android:fontFamily">@string/font_medium</item>
+    </style>
+    <style name="SettingsRow" parent="SettingsText">
         <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">52dp</item>
+        <item name="android:layout_height">48dp</item>
         <item name="android:gravity">center_vertical</item>
-        <item name="android:paddingStart">18dp</item>
-        <item name="android:paddingEnd">18dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
         <item name="android:background">@drawable/settings_choice_bg</item>
-        <item name="android:textColor">#FFFFFFFF</item>
-        <item name="android:textSize">18sp</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:maxLines">2</item>
         <item name="android:focusable">true</item>
         <item name="android:clickable">true</item>
     </style>
-    <style name="SettingsColumnChoice" parent="SettingsRow">
+    <!-- A row that leads somewhere else. -->
+    <style name="Link.SettingsRow" parent="SettingsRow">
+        <item name="android:drawableEnd">@drawable/ic_chevron</item>
+        <item name="android:drawableTint">@drawable/pill_text</item>
+    </style>
+    <style name="Toggle.SettingsRow" parent="SettingsRow">
+        <item name="android:drawableEnd">@drawable/settings_toggle</item>
+    </style>
+    <style name="SettingsLine">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">54dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">6dp</item>
+    </style>
+    <style name="SettingsCaption" parent="SettingsText">
         <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_weight">1</item>
-        <item name="android:layout_marginEnd">10dp</item>
+        <item name="android:maxLines">2</item>
+    </style>
+    <style name="SettingsSegments">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/settings_segments</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:padding">3dp</item>
+    </style>
+    <style name="SettingsColumnChoice" parent="SettingsText">
+        <item name="android:layout_width">46dp</item>
+        <item name="android:layout_height">36dp</item>
+        <item name="android:background">@drawable/settings_segment_bg</item>
         <item name="android:gravity">center</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+    </style>
+    <style name="SettingsClockChoice" parent="SettingsColumnChoice">
+        <item name="android:layout_width">66dp</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+    <style name="SettingsCard">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:background">@drawable/settings_card</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:padding">8dp</item>
     </style>
 </resources>

@@ -266,8 +266,9 @@
     <bool name="header_white">false</bool>
     <!-- Optional VPN app the network pill opens (hold the pill for Wi-Fi settings), e.g. the package of the
          VPN you use. Empty: the pill opens Wi-Fi settings. The green VPN badge shows for any VPN either way;
-         with an app set here, a red "VPN off" badge also shows while no VPN is up. -->
-    <string name="vpn_app" translatable="false"></string>
+         with an app set here, a red "VPN off" badge also shows while no VPN is up.
+         This fork defaults to Surfshark on the Mi Box S 2nd gen. -->
+    <string name="vpn_app" translatable="false">com.surfshark.vpnclient.android</string>
     <!-- The VPN as its own pill after the network pill, instead of a badge inside it: solid green with a lock while a
          VPN is up, solid red "VPN off" while none is and vpn_app is installed. Pressing it opens vpn_app (without it,
          the App library, or VPN settings when app_library is off), and the network pill then always opens Wi-Fi
@@ -378,6 +379,13 @@
     <!-- Grid rows left visible under the dock on the home screen. 0 = dock sits at the very bottom. Tiles shrink if
          the dock, its title and this many rows would not otherwise fit the screen height. -->
     <integer name="rows_below_dock">0</integer>
+    <!-- When true, rows_below_dock grows (and shrinks) with the number of Home apps under the dock, capped at 3,
+         and the Launcher settings choice is updated to match. Off by default; a theme can set "dynamic_rows": true. -->
+    <bool name="dynamic_rows">true</bool>
+    <!-- A + tile after the dock apps opens the App library so you can pin custom APKs and apps that never got a
+         Home shortcut. Needs app_library (turned on with this on the fork). Off by default upstream; a theme can
+         set "dock_add_button": true. -->
+    <bool name="dock_add_button">true</bool>
 
     <!-- The focused dock app's name in large type above the dock. false keeps only the glow, which leaves room
          for bigger tiles when rows_below_dock is 2 or 3. -->
@@ -395,8 +403,9 @@
          Off by default because the chooser is also available from launcher settings. -->
     <bool name="show_home_settings_shortcut">false</bool>
 
-    <!-- Installed launchable apps, including ordinary Android apps. Also settable in config.json. -->
-    <bool name="app_library">false</bool>
+    <!-- Installed launchable apps, including ordinary Android apps. Also settable in config.json.
+         On for this fork so the dock + button and missing-shortcut flow work out of the box. -->
+    <bool name="app_library">true</bool>
     <!-- Every app tile is its icon on a card tinted from that icon, name only under the focused tile,
          instead of each app's own banner. Off by default; a theme can set "uniform_tiles": true. -->
     <bool name="uniform_tiles">false</bool>

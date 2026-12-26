@@ -65,3 +65,5 @@ rule sit on its wanted list until a screenshot arrives.
 | `icon_tiles` | <img src="switches/icon_tiles.jpg" width="320" alt="icon_tiles: an app drawn from its icon in the grid on a TV"> |
 | `game_day` | <img src="switches/game_day.jpg" width="320" alt="game_day: Minnesota Vikings at Detroit Lions, Kickoff in 5d 13h, with four dots, under the clock on a TV"> |
 | `clock_format` | <img src="switches/clock_format.jpg" width="320" alt="clock_format on a TV"> |
+| `dock_add_button` | <img src="switches/dock_add_button.jpg" width="320" alt="dock_add_button: the + tile after the dock apps on a TV"> |
+| `wallpaper_land` | <img src="switches/wallpaper_land.jpg" width="320" alt="wallpaper_land: the rocks and dunes built for YouTube on a TV"> |

@@ -52,6 +52,8 @@
     <string name="native_settings">Native settings</string>
     <string name="columns_label">Apps per row</string>
     <string name="rows_below_dock_label">Rows below dock</string>
+    <string name="dock_add_label">Add</string>
+    <string name="dock_add_name">Add shortcut</string>
     <string name="dock_opacity_label">Dock band opacity</string>
     <string name="wallpaper_label">Wallpaper</string>
     <string name="wallpaper_state">Wallpaper: %1$s</string>
@@ -158,4 +160,21 @@
     <string name="clock_format_system">System</string>
     <string name="clock_format_12">12-hour</string>
     <string name="clock_format_24">24-hour</string>
+    <string name="lock_screen">Lock screen</string>
+    <string name="lock_help">Shown when the TV is left alone. Any button on the remote closes it.</string>
+    <string name="lock_presets">Ready-made</string>
+    <string name="lock_wallpaper_home">Same as Home</string>
+    <string name="lock_wallpaper_black">Black</string>
+    <string name="lock_style">Clock</string>
+    <string name="lock_style_big">Big</string>
+    <string name="lock_style_corner">Corner</string>
+    <string name="lock_style_stacked">Stacked</string>
+    <string name="lock_style_line">Line</string>
+    <string name="lock_style_drift">Drift</string>
+    <string name="lock_color">Colour</string>
+    <string name="lock_color_matched">Matched</string>
+    <string name="lock_color_white">White</string>
+    <string name="lock_color_orange">Orange</string>
+    <string name="lock_after">After minutes idle</string>
+    <string name="lock_preview">Try it now</string>
 </resources>

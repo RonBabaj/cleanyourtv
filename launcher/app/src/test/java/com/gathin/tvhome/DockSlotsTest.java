@@ -98,4 +98,23 @@ public class DockSlotsTest {
         assertEquals(4, DockSlots.focusable(4, 3, 1));
         assertEquals(3, DockSlots.focusable(3, 4, 0));
     }
+
+    @Test public void addTileFollowsTheDockApps() {
+        assertEquals(4, DockSlots.addPosition(4, 5, 12, false));
+        assertEquals(2, DockSlots.addPosition(2, 5, 12, false));
+    }
+
+    @Test public void addTileTakesTheLastSlotWhenGridAppsFillTheDock() {
+        // A reordered Home whose first app is not in dock_apps counts no docked apps; the + must not come first.
+        assertEquals(3, DockSlots.addPosition(0, 4, 12, true));
+        assertEquals(3, DockSlots.addPosition(2, 4, 12, true));
+        assertEquals(3, DockSlots.addPosition(0, 4, 12, false));
+    }
+
+    @Test public void addTileStartsTheGridUnderAFullDockAndNeverPassesTheEnd() {
+        assertEquals(4, DockSlots.addPosition(4, 4, 12, true));
+        assertEquals(4, DockSlots.addPosition(4, 4, 12, false));
+        assertEquals(2, DockSlots.addPosition(0, 5, 2, true));
+        assertEquals(0, DockSlots.addPosition(0, 5, 0, true));
+    }
 }

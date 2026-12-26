@@ -66,7 +66,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     static final class Entry {
-        static final int APP = 0, HOME_SETTINGS = 1, CARD = 2, EMPTY = 3;
+        static final int APP = 0, HOME_SETTINGS = 1, CARD = 2, EMPTY = 3, ADD = 4;
 
         final int kind;
         final String label;
@@ -196,6 +196,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final boolean fillDock;
     /** Dock apps found at the last reload, and the empty slots after them. */
     private int docked, emptySlots;
+    /** True when a + tile sits after the dock apps (config.xml dock_add_button). */
+    private boolean addButton;
+    /** A + tile after the dock apps opens the App library (config.xml, dock_add_button). */
+    private final boolean dockAddButton;
     /** Never shown as tiles (res/values/config.xml, hidden_apps). */
     private final Set<String> hidden;
     /** Apps pre-seeded into the App library's "added" set (config.xml library_apps); empty by default. */
@@ -248,6 +252,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         this.appLabels = cfg.appLabels;
         this.appBanners = cfg.appBanners;
         this.uniformTiles = cfg.uniformTiles;
+        this.dockAddButton = cfg.dockAddButton;
         // Tiles keep their identity across reload(), so a focused tile stays on its app instead of
         // its view being rebound to whatever app now sits in that slot.
         setHasStableIds(true);
@@ -336,8 +341,19 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         docked = 0;
         while (docked < fresh.size() && isDocked(fresh.get(docked))) docked++;
         emptySlots = dockRow && !reordering ? DockSlots.empty(docked, dockSize, fresh.size(), fillDock) : 0;
+        // + after the favourites: pin custom APKs / apps that never got a Home shortcut.
+        addButton = dockAddButton && dockRow && !reordering && !singleRow;
+        if (addButton) {
+            String addLabel = ctx.getString(R.string.dock_add_label);
+            Drawable plus = ctx.getDrawable(R.drawable.ic_add);
+            Entry add = new Entry(Entry.ADD, addLabel, new ComponentName(ctx, "dock-add-shortcut"),
+                    null, plus, null, 0xFF5AC8FA);
+            fresh.add(DockSlots.addPosition(docked, dockSize, fresh.size(), fillDock), add);
+            if (emptySlots > 0) emptySlots--;
+        }
+        int emptyAt = docked + (addButton && docked < dockSize ? 1 : 0);
         for (int i = 0; i < emptySlots; i++) {
-            fresh.add(docked + i, new Entry(Entry.EMPTY, "", new ComponentName(ctx, "empty-dock-slot-" + i),
+            fresh.add(emptyAt + i, new Entry(Entry.EMPTY, "", new ComponentName(ctx, "empty-dock-slot-" + i),
                     null, null, null, 0));
         }
         items.clear();
@@ -471,6 +487,32 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             h.card.setOnLongClickListener(null);
             return;
         }
+        if (e.kind == Entry.ADD) {
+            h.card.setVisibility(View.VISIBLE);
+            h.card.setFocusable(true);
+            boolean dockKind = DockSlots.inDockRow(dockRow, singleRow, position, dockSize);
+            h.name.setText(ctx.getString(R.string.dock_add_name));
+            h.name.setVisibility(dockKind && restNameAlpha == 0f ? View.INVISIBLE : View.VISIBLE);
+            h.inDock = dockKind;
+            boolean focused = h.card.isFocused();
+            h.name.setAlpha(focused ? 1f : restNameAlpha);
+            h.card.setScaleX(focused && animations ? focusScale() : 1f);
+            h.card.setScaleY(focused && animations ? focusScale() : 1f);
+            h.card.setTranslationY(0f);
+            h.card.setTranslationZ(0f);
+            h.banner.setImageDrawable(null);
+            h.banner.setVisibility(View.GONE);
+            h.banner.setScaleX(1f);
+            h.banner.setScaleY(1f);
+            h.card.setBackground(h.cardBackground);
+            h.icon.setImageDrawable(e.icon);
+            h.icon.setVisibility(View.VISIBLE);
+            h.label.setText(e.label);
+            h.label.setVisibility(View.VISIBLE);
+            h.card.setOnClickListener(v -> listener.onLibraryRequested());
+            h.card.setOnLongClickListener(null);
+            return;
+        }
         h.card.setVisibility(View.VISIBLE);
         h.card.setFocusable(true);
         h.name.setText(e.name);
@@ -526,6 +568,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     /** Opens the tile's activity by explicit component, with no extras: a card can name nothing else. */
     private void launch(Entry e) {
+        if (e.kind == Entry.ADD) {
+            listener.onLibraryRequested();
+            return;
+        }
         if (e.kind == Entry.HOME_SETTINGS) {
             ctx.startActivity(new Intent(ctx, HomeSettingsActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -572,7 +618,12 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     @Override public int getItemViewType(int position) { return isLibraryAt(position) ? 1 : 0; }
 
     boolean containsPackage(String pkg) {
-        for (Entry entry : items) if (entry.pkg.equals(pkg)) return true;
+        // Empty/+ dock placeholders reuse this package name as their ComponentName host; skip them so the
+        // App library does not treat every missing shortcut as already on Home (#fork).
+        for (Entry entry : items) {
+            if (entry.kind == Entry.EMPTY || entry.kind == Entry.ADD) continue;
+            if (entry.pkg.equals(pkg)) return true;
+        }
         return false;
     }
 
@@ -612,12 +663,12 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         return n > 0 && items.get(n - 1).kind == Entry.HOME_SETTINGS ? n - 1 : n;
     }
 
-    /** Keys of the movable tiles in their current order, for Order (empty dock slots are not tiles). */
+    /** Keys of the movable tiles in their current order, for Order (empty/add dock slots are not tiles). */
     List<String> movableKeys() {
         List<String> keys = new ArrayList<>();
         for (int i = 0; i < movableCount(); i++) {
             Entry e = items.get(i);
-            if (e.kind != Entry.EMPTY) keys.add(e.component.flattenToShortString());
+            if (e.kind != Entry.EMPTY && e.kind != Entry.ADD) keys.add(e.component.flattenToShortString());
         }
         return keys;
     }
@@ -650,12 +701,30 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     /** Dock slots that hold an app: the whole dock unless some slots are empty. */
     int dockFilled() {
-        return emptySlots > 0 ? docked : dockSize;
+        int filled = emptySlots > 0 ? docked : dockSize;
+        // The + counts as an occupied dock slot when it sits in the dock row.
+        if (addButton && docked < dockSize && filled < docked + 1) filled = docked + 1;
+        return filled;
     }
 
-    /** A position focus can land on: an empty dock slot gives the last dock app. */
+    /** A position focus can land on: an empty dock slot gives the + (or the last dock app). */
     int focusablePosition(int position) {
-        return DockSlots.focusable(position, docked, emptySlots);
+        int beforeEmpty = docked + (addButton && docked < dockSize ? 1 : 0);
+        return DockSlots.focusable(position, beforeEmpty, emptySlots);
+    }
+
+    /** Apps under the dock row (for dynamic_rows); empty/+ dock slots do not count. */
+    int gridAppCount() {
+        int n = 0;
+        for (int i = dockSize; i < items.size(); i++) {
+            int kind = items.get(i).kind;
+            if (kind == Entry.APP || kind == Entry.CARD || kind == Entry.HOME_SETTINGS) n++;
+        }
+        return n;
+    }
+
+    boolean hasAddButton() {
+        return addButton;
     }
 
     String labelAt(int position) {
@@ -670,6 +739,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     Drawable artworkAt(int position) {
         if (position < 0 || position >= items.size()) return null;
         Entry e = items.get(position);
+        if (e.kind == Entry.ADD) return null;   // the + is a control: no artwork behind it
         return e.banner != null ? e.banner : e.icon;
     }
 

@@ -22,6 +22,16 @@ final class DockSlots {
     }
 
     /**
+     * Where the + tile goes (dock_add_button): the free slot after the dock apps, the last dock slot when grid apps
+     * fill the row, or the start of the grid when the dock apps take every slot. Never first while a tile exists: it
+     * would take Home's first focus and put its own name on the shelf.
+     */
+    static int addPosition(int docked, int dockSize, int tiles, boolean fill) {
+        if (docked >= dockSize) return dockSize;
+        return fill || docked <= 0 ? Math.min(dockSize - 1, tiles) : docked;
+    }
+
+    /**
      * The order a reorder session saves when fill_dock is false (#499). Reorder mode shows no empty slots, so a
      * grid app slides into a free dock slot without being put there. Only the keys in {@code dock} (in the dock
      * when the session started, or carried into it) that end inside the first {@code dockSize} places stay in the

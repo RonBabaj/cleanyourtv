@@ -47,8 +47,15 @@ final class Config {
     /**
      * Counts the changes made in Launcher settings. Home remembers the count it was built with and rebuilds on
      * resume when it differs, however the settings were left (see MainActivity#onResume).
+     * Dynamic rows also bumps this when it rewrites {@link #ROWS_BELOW_DOCK_KEY}.
      */
     static final String SETTINGS_REVISION_KEY = "settings_revision";
+
+    /** Bump the settings revision so Home rebuilds with a newly written preference. */
+    static void bumpSettingsRevision(SharedPreferences choices) {
+        choices.edit().putLong(SETTINGS_REVISION_KEY,
+                choices.getLong(SETTINGS_REVISION_KEY, 0) + 1).apply();
+    }
 
     /** True when Launcher settings changed something since Home was built at revision {@code seen}. */
     static boolean settingsChanged(long seen, long current) {
@@ -240,6 +247,8 @@ final class Config {
     final int cinematicScrim;
     /** A rotating collection's groups by time of day, as file names (config.xml, wallpaper_moods); empty rotates through all of it. */
     final Map<String, Set<String>> wallpaperMoods;
+    /** Rocks that stand on a wallpaper, by its file name, and change with the focused app (theme only, wallpaper_land). */
+    final Map<String, float[][]> wallpaperLand;
     /** Shape of the glow behind the focused app (config.xml, glow_style): {@link #GLOW_RADIAL} or {@link #GLOW_HORIZON}. */
     final String glowStyle;
     /** The focus highlight's look (config.xml, glass_style): {@link #GLASS_DEFAULT}, {@link #GLASS_RIM} or {@link #GLASS_HALO}. */
@@ -271,6 +280,10 @@ final class Config {
     final boolean singleRow;
     /** With single_row, the band runs behind every app in the row, not only the dock apps (config.xml, dock_band_all). */
     final boolean dockBandAll;
+    /** Grow/shrink rows_below_dock with Home apps and keep Launcher settings in sync (config.xml, dynamic_rows). */
+    final boolean dynamicRows;
+    /** A + tile after the dock apps opens the App library (config.xml, dock_add_button). */
+    final boolean dockAddButton;
 
     private Config(List<String> dockApps, boolean fillDock, List<String> hiddenApps, List<String> libraryApps, List<String> libraryExcludedApps, String liveTvPackage,
                    String liveTvAction, String liveTvInputId, Map<String, String> launchActions, Map<String, String> appLabels,
@@ -286,7 +299,8 @@ final class Config {
                    boolean keyFilter, boolean dockGlass, String glowStyle, boolean wallpaperCaptions,
                    boolean handleViewInputs, boolean tileMenu, boolean dockEvenPadding, boolean dockBand, boolean cinematicDots, boolean cinematicWhiteFocus, boolean wifiStatusColor, int cinematicScrim, int cinematicArt,
                    Map<String, Set<String>> wallpaperMoods, boolean gamepadPassthrough, boolean consumeVolumeKeys, boolean powerOnHome, boolean homeLongPressHome, boolean wifiStatusWarnings, List<String> topBarApps, boolean showGreeting, boolean headerWhite, boolean clockWallpaper, int clockWallpaperDim, boolean clockGlow, String glassStyle, boolean singleRow, boolean dockBandAll, boolean lunarDate, int lunarUtcOffset, boolean dateBelowClock, boolean vpnPill, String locale, boolean powerOnHomeAlways, boolean inputsConnectedOnly,
-                   int openOnStartNetworkWait, boolean iconOnlyVpn, String clockFormat, boolean backOpensClock) {
+                   int openOnStartNetworkWait, boolean iconOnlyVpn, String clockFormat, boolean backOpensClock,
+                   boolean dynamicRows, boolean dockAddButton, Map<String, float[][]> wallpaperLand) {
         this.handleViewInputs = handleViewInputs;
         this.tileMenu = tileMenu;
         this.inputKeycodes = inputKeycodes;
@@ -380,6 +394,7 @@ final class Config {
         this.cinematicArt = cinematicArt;
         this.cinematicScrim = cinematicScrim;
         this.wallpaperMoods = wallpaperMoods;
+        this.wallpaperLand = wallpaperLand;
         this.gamepadPassthrough = gamepadPassthrough;
         this.consumeVolumeKeys = consumeVolumeKeys;
         this.powerOnHome = powerOnHome;
@@ -400,6 +415,8 @@ final class Config {
         this.glowStyle = glowStyle(glowStyle);
         this.wallpaperCaptions = wallpaperCaptions;
         this.glassStyle = glassStyle(glassStyle);
+        this.dynamicRows = dynamicRows;
+        this.dockAddButton = dockAddButton;
     }
 
     /** A known glow_style, or radial (the default) for anything else. */
@@ -525,6 +542,8 @@ final class Config {
         String glassStyle = res.getString(R.string.glass_style);
         boolean singleRow = res.getBoolean(R.bool.single_row);
         boolean dockBandAll = res.getBoolean(R.bool.dock_band_all);
+        boolean dynamicRows = res.getBoolean(R.bool.dynamic_rows);
+        boolean dockAddButton = res.getBoolean(R.bool.dock_add_button);
         boolean applied = false;
 
         File dir = dir(ctx);
@@ -635,9 +654,13 @@ final class Config {
             clockGlow = bool(json, "clock_glow", clockGlow);
             singleRow = bool(json, "single_row", singleRow);
             dockBandAll = bool(json, "dock_band_all", dockBandAll);
+            dynamicRows = bool(json, "dynamic_rows", dynamicRows);
+            dockAddButton = bool(json, "dock_add_button", dockAddButton);
             glowStyle = string(json, "glow_style", glowStyle);
             glassStyle = string(json, "glass_style", glassStyle);
         }
+        // The dock + button needs the library to pick apps that never got a Home shortcut.
+        if (dockAddButton) library = true;
         // A top-bar app is moved there, not copied: it leaves the grid.
         for (String pkg : topBarApps) if (!hidden.contains(pkg)) hidden.add(pkg);
         // A theme push or reset invalidates choices made on the TV. On first use, remember the
@@ -661,6 +684,7 @@ final class Config {
         int dockOpacity = json == null ? 100 : integer(json, "dock_opacity", 100, 30, 100);
         dockOpacity = chosenDockOpacity(choices.getInt(DOCK_OPACITY_KEY, -1), dockOpacity);
         clockFormat = choices.getString(CLOCK_FORMAT_KEY, clockFormat);
+        idleClockMinutes = Math.min(1440, choices.getInt(LockChoice.MINUTES_KEY, idleClockMinutes));
         String wallpaperOrder = json == null ? WallpaperRotation.ORDER_SHUFFLE
                 : string(json, "wallpaper_order", WallpaperRotation.ORDER_SHUFFLE);
         // An unknown order must not silently change how an existing collection rotates.
@@ -700,7 +724,8 @@ final class Config {
                 consumeVolumeKeys, powerOnHome, homeLongPressHome, wifiStatusWarnings, topBarApps, showGreeting, headerWhite, clockWallpaper,
                 Math.max(0, Math.min(90, clockWallpaperDim)), clockGlow, glassStyle, singleRow && dockRow, dockBandAll, lunar, lunarOffset,
                 dateBelowClock, vpnPill, locale, powerOnHomeAlways, inputsConnectedOnly,
-                Math.max(0, Math.min(600, openOnStartNetworkWait)), iconOnlyVpn, clockFormat, backOpensClock);
+                Math.max(0, Math.min(600, openOnStartNetworkWait)), iconOnlyVpn, clockFormat, backOpensClock,
+                dynamicRows, dockAddButton, wallpaperLand(json));
     }
 
     /**
@@ -812,6 +837,31 @@ final class Config {
             Log.w(TAG, "ignoring " + file + ": " + e.getMessage());
             return null;
         }
+    }
+
+    /** A theme's wallpaper_land: file name to rocks of ten numbers each (LandMorph, WallpaperPlayer#stone). */
+    private static Map<String, float[][]> wallpaperLand(JSONObject json) {
+        JSONObject lands = json == null ? null : json.optJSONObject("wallpaper_land");
+        if (lands == null) return java.util.Collections.emptyMap();
+        Map<String, float[][]> out = new java.util.HashMap<>();
+        for (java.util.Iterator<String> names = lands.keys(); names.hasNext(); ) {
+            String name = names.next();
+            org.json.JSONArray rows = lands.optJSONArray(name);
+            if (rows == null || rows.length() == 0 || rows.length() > 16) continue;
+            float[][] rocks = new float[rows.length()][10];
+            boolean usable = true;
+            for (int i = 0; i < rocks.length; i++) {
+                org.json.JSONArray row = rows.optJSONArray(i);
+                usable &= row != null && row.length() == 10;
+                for (int k = 0; usable && k < 10; k++) {
+                    rocks[i][k] = (float) row.optDouble(k);
+                    usable = !Float.isNaN(rocks[i][k]) && !Float.isInfinite(rocks[i][k]);
+                }
+                usable &= rocks[i][2] > 0f && rocks[i][3] > 0f;   // height and radius
+            }
+            if (usable) out.put(name, rocks);
+        }
+        return out;
     }
 
     /** wallpaper_moods as JSON text (config.xml); empty or unreadable is no groups. */

@@ -7,9 +7,14 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.LinearLayout;
 import android.widget.Toast;
@@ -18,6 +23,8 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Remote-friendly settings owned by the launcher; system settings stay one row away. */
 public final class LauncherSettingsActivity extends Activity {
@@ -35,6 +42,11 @@ public final class LauncherSettingsActivity extends Activity {
     private static final String[] CLOCK_FORMATS = {"system", "12", "24"};
     private final TextView[] clockChoices = new TextView[CLOCK_FORMATS.length];
     private TextView wallpaperChoice;
+    /** The wallpaper strip, and what each tile saves: null (the theme decides), a file name, or CHOICE_NONE. */
+    private final List<View> wallpaperTiles = new ArrayList<>();
+    private final List<String> wallpaperKeys = new ArrayList<>();
+    /** Decodes the thumbnails one at a time, off the UI thread. */
+    private ExecutorService thumbnails;
     private TextView animationsChoice;
     private TextView advancedChoice;
     private TextView followThemeChoice;
@@ -113,18 +125,10 @@ public final class LauncherSettingsActivity extends Activity {
                 refresh();
             });
         }
-        // Mirror text alignment without globally opting the launcher into RTL. Numeric rows
-        // still need explicit ordering in Android's no-supportsRtl compatibility mode.
-        if (getResources().getBoolean(R.bool.rtl_menu_bar))
-            findViewById(android.R.id.content).setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        if (getResources().getBoolean(R.bool.rtl_app_grid)) {
-            reverseRow(columnChoices);
-            reverseRow(rowChoices);
-            reverseRow(dockChoices);
-            reverseRow(clockChoices);
-        }
+        // Mirrored by hand, without opting the whole launcher into RTL.
+        if (getResources().getBoolean(R.bool.rtl_menu_bar)) mirror();
         wallpaperChoice = findViewById(R.id.wallpaperChoice);
-        wallpaperChoice.setOnClickListener(v -> showWallpaperPicker());
+        buildWallpaperStrip();
         animationsChoice = findViewById(R.id.animationsChoice);
         animationsChoice.setOnClickListener(v -> {
             animations = !animations;
@@ -154,8 +158,13 @@ public final class LauncherSettingsActivity extends Activity {
         }
         followThemeChoice = findViewById(R.id.followThemeChoice);
         followThemeChoice.setOnClickListener(v -> {
-            if (!hasOnTvChoices()) return;
-            choices.edit().remove("columns").remove(Config.ROWS_BELOW_DOCK_KEY).remove("animations")
+            if (!hasOnTvChoices()) {
+                Toast.makeText(this, R.string.follow_theme_hint, Toast.LENGTH_LONG).show();
+                return;
+            }
+            SharedPreferences.Editor reset = choices.edit();
+            LockChoice.clear(reset);
+            reset.remove("columns").remove(Config.ROWS_BELOW_DOCK_KEY).remove("animations")
                     .remove("advanced_effects").remove(Config.WALLPAPER_CHOICE_KEY)
                     .remove(Config.DOCK_OPACITY_KEY).remove(Config.CLOCK_FORMAT_KEY).remove(OpenOnStart.KEY).commit();
             Config current = Config.load(this);
@@ -168,6 +177,7 @@ public final class LauncherSettingsActivity extends Activity {
             changed();
             refresh();
         });
+        findViewById(R.id.lockScreenChoice).setOnClickListener(v -> open(new Intent(this, LockSettingsActivity.class)));
         findViewById(R.id.defaultHomeChoice).setOnClickListener(v -> {
             Toast.makeText(this, R.string.home_settings_help, Toast.LENGTH_LONG).show();
             open(new Intent(Settings.ACTION_HOME_SETTINGS));
@@ -175,50 +185,119 @@ public final class LauncherSettingsActivity extends Activity {
         findViewById(R.id.tvSettingsChoice).setOnClickListener(v ->
                 open(SystemSettings.intent(this, Settings.ACTION_SETTINGS)));
         refresh();
-        if (config.launcherSettingsButton) reorderChoice.requestFocus();
-        else columnChoices[Math.max(0, Math.min(columns - 4, 3))].requestFocus();
+        wallpaperTiles.get(currentWallpaper()).requestFocus();
     }
 
-    private void reverseRow(TextView[] views) {
-        LinearLayout row = (LinearLayout) views[0].getParent();
-        row.removeAllViews();
-        for (int i = views.length - 1; i >= 0; i--) row.addView(views[i]);
+    /** Left and Right stay within a row: past a card's outer edge Android would pick a thumbnail in the strip above. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        View focused = getCurrentFocus();
+        if (event.getAction() == KeyEvent.ACTION_DOWN && focused != null && !wallpaperTiles.contains(focused)
+                && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            View next = focused.focusSearch(key == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT : View.FOCUS_RIGHT);
+            if (next != null && wallpaperTiles.contains(next)) return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
-    private void showWallpaperPicker() {
+    private void mirror() {
+        View content = findViewById(android.R.id.content);
+        content.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        RtlRows.mirror(content);
+    }
+
+    /** Theme default, every picture as a thumbnail, then None. Pressing one saves it at once. */
+    private void buildWallpaperStrip() {
+        LinearLayout strip = findViewById(R.id.wallpaperStrip);
         File dir = Config.dir(this);
-        List<File> images = new java.util.ArrayList<>(WallpaperRotation.images(
+        List<File> images = new ArrayList<>(WallpaperRotation.images(
                 dir == null ? null : new File(dir, "wallpapers")));
         // A theme with a single wallpaper.jpg offers that picture too (Config maps the choice back to it).
         File single = dir == null ? null : new File(dir, Config.WALLPAPER_NAME);
         if (single != null && single.isFile()) images.add(0, single);
-        String[] labels = new String[images.size() + 1];
-        for (int i = 0; i < images.size(); i++) labels[i] = images.get(i).getName();
-        labels[images.size()] = getString(R.string.wallpaper_none);
-        String current = choices.getString(Config.WALLPAPER_CHOICE_KEY, null);
-        int checked = "none".equals(current) ? images.size()
-                : indexOf(images, current);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.wallpaper_label)
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    dialog.dismiss();
-                    if (which == images.size()) {
-                        choices.edit().putString(Config.WALLPAPER_CHOICE_KEY, "none").apply();
-                    } else {
-                        choices.edit().putString(Config.WALLPAPER_CHOICE_KEY,
-                                images.get(which).getName()).apply();
-                    }
-                    changed();
-                    Toast.makeText(this, R.string.wallpaper_applied, Toast.LENGTH_SHORT).show();
-                    refresh();
-                })
-                .setNeutralButton(R.string.wallpaper_theme_default, (dialog, which) -> {
-                    choices.edit().remove(Config.WALLPAPER_CHOICE_KEY).apply();
-                    changed();
-                    refresh();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+        thumbnails = Executors.newSingleThreadExecutor();
+        addWallpaperTile(strip, wallpaperTextTile(R.string.wallpaper_theme_default), null);
+        for (File image : images) {
+            ImageView view = new ImageView(this);
+            view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            addWallpaperTile(strip, view, image.getName());
+            thumbnails.execute(() -> {
+                Bitmap thumbnail = thumbnail(image, dp(THUMB_W_DP));
+                runOnUiThread(() -> {
+                    if (thumbnail != null && !isDestroyed()) view.setImageBitmap(thumbnail);
+                });
+            });
+        }
+        addWallpaperTile(strip, wallpaperTextTile(R.string.wallpaper_none), WallpaperRotation.CHOICE_NONE);
+    }
+
+    private static final int THUMB_W_DP = 144, THUMB_H_DP = 81;
+
+    private TextView wallpaperTextTile(int label) {
+        TextView view = new TextView(this);
+        view.setText(label);
+        view.setTextColor(0xFFFFFFFF);
+        view.setTextSize(15);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(8), 0, dp(8), 0);
+        return view;
+    }
+
+    private void addWallpaperTile(LinearLayout strip, View tile, String key) {
+        tile.setBackgroundResource(R.drawable.settings_thumb_bg);
+        tile.setForeground(getDrawable(R.drawable.settings_thumb_ring));
+        tile.setClipToOutline(true);
+        tile.setFocusable(true);
+        tile.setContentDescription(wallpaperName(key));
+        tile.setOnFocusChangeListener((v, focused) ->
+                wallpaperChoice.setText(wallpaperName(focused ? key : wallpaperKeys.get(currentWallpaper()))));
+        tile.setOnClickListener(v -> {
+            if (key == null) choices.edit().remove(Config.WALLPAPER_CHOICE_KEY).apply();
+            else choices.edit().putString(Config.WALLPAPER_CHOICE_KEY, key).apply();
+            changed();
+            Toast.makeText(this, R.string.wallpaper_applied, Toast.LENGTH_SHORT).show();
+            refresh();
+        });
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(THUMB_W_DP), dp(THUMB_H_DP));
+        size.setMarginEnd(dp(10));
+        strip.addView(tile, size);
+        wallpaperTiles.add(tile);
+        wallpaperKeys.add(key);
+    }
+
+    /** The tile of the saved choice; the theme's own (0) without one, or when its picture is gone. */
+    private int currentWallpaper() {
+        return Math.max(0, wallpaperKeys.indexOf(choices.getString(Config.WALLPAPER_CHOICE_KEY, null)));
+    }
+
+    private String wallpaperName(String key) {
+        if (key == null) return getString(R.string.wallpaper_theme_default);
+        return WallpaperRotation.CHOICE_NONE.equals(key) ? getString(R.string.wallpaper_none) : WallpaperNames.label(key);
+    }
+
+    /** The picture at the smallest power-of-two reduction still at least {@code width} px wide, or null. */
+    static Bitmap thumbnail(File image, int width) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(image.getPath(), options);
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null;
+        int sample = 1;
+        while (options.outWidth / (sample * 2) >= width) sample *= 2;
+        options.inJustDecodeBounds = false;
+        options.inSampleSize = sample;
+        options.inPreferredConfig = Bitmap.Config.RGB_565;
+        return BitmapFactory.decodeFile(image.getPath(), options);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onDestroy() {
+        thumbnails.shutdownNow();
+        super.onDestroy();
     }
 
     /** Off, then every app with a TV entry point by name. Saved at once; it is read on the next boot. */
@@ -269,14 +348,6 @@ public final class LauncherSettingsActivity extends Activity {
         }
     }
 
-    private static int indexOf(List<File> images, String name) {
-        if (name == null) return -1;
-        for (int i = 0; i < images.size(); i++) {
-            if (images.get(i).getName().equals(name)) return i;
-        }
-        return -1;
-    }
-
     /**
      * A choice was saved. Home rebuilds when it next resumes because the change count moved, whether these
      * settings are left with Back or with the remote's Home button (which cancels the activity result).
@@ -311,22 +382,22 @@ public final class LauncherSettingsActivity extends Activity {
                 getString(animations ? R.string.on : R.string.off)));
         advancedChoice.setText(getString(R.string.advanced_effects_state,
                 getString(advancedEffects ? R.string.on : R.string.off)));
+        animationsChoice.setActivated(animations);
+        advancedChoice.setActivated(advancedEffects);
         advancedChoice.setEnabled(animations);
         advancedChoice.setAlpha(animations ? 1f : 0.5f);
-        String wallpaperCurrent = choices.getString(Config.WALLPAPER_CHOICE_KEY, null);
-        wallpaperChoice.setText(getString(R.string.wallpaper_state,
-                "none".equals(wallpaperCurrent) ? getString(R.string.wallpaper_none)
-                        : wallpaperCurrent != null ? wallpaperCurrent
-                        : getString(R.string.wallpaper_theme_default)));
+        int wallpaper = currentWallpaper();
+        for (int i = 0; i < wallpaperTiles.size(); i++) wallpaperTiles.get(i).setSelected(i == wallpaper);
+        wallpaperChoice.setText(wallpaperName(wallpaperKeys.get(wallpaper)));
         openOnStartChoice.setText(getString(R.string.open_on_start_state, openOnStartLabel()));
-        followThemeChoice.setSelected(!hasOnTvChoices());
+        followThemeChoice.setAlpha(hasOnTvChoices() ? 1f : 0.5f);
     }
 
     private boolean hasOnTvChoices() {
         return choices.contains("columns") || choices.contains(Config.ROWS_BELOW_DOCK_KEY)
                 || choices.contains("animations") || choices.contains("advanced_effects")
                 || choices.contains(Config.WALLPAPER_CHOICE_KEY) || choices.contains(Config.DOCK_OPACITY_KEY)
-                || choices.contains(Config.CLOCK_FORMAT_KEY) || choices.contains(OpenOnStart.KEY);
+                || choices.contains(Config.CLOCK_FORMAT_KEY) || choices.contains(OpenOnStart.KEY) || LockChoice.any(choices);
     }
 
     private void open(Intent intent) {

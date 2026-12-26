@@ -30,7 +30,7 @@ import java.util.Set;
  * glow. Every minute the clock drifts to a new spot and the glow shifts colour, so nothing burns in.
  * Shared by ClockDream (the system screensaver) and ClockActivity (Home left idle).
  */
-final class ClockScene {
+final class ClockScene implements IdleScreen {
 
     private static final long MOVE_MS = 60_000L;
     /** The glow's colour change: 16 steps over 8 s. Animated per frame it redrew the full-screen gradient ~480 times. */
@@ -41,6 +41,7 @@ final class ClockScene {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Random random = new Random();
+    private final View root;
     private final View content;
     private final ImageView ambient;
     private final GradientDrawable glow;
@@ -74,6 +75,7 @@ final class ClockScene {
 
     /** root is the inflated dream_clock layout. */
     ClockScene(View root) {
+        this.root = root;
         content = root.findViewById(R.id.dreamContent);
         ambient = root.findViewById(R.id.dreamAmbient);
         glow = new GradientDrawable();
@@ -85,7 +87,13 @@ final class ClockScene {
         setGlow(PALETTE[colorIndex]);
     }
 
-    void start() {
+    @Override
+    public View view() {
+        return root;
+    }
+
+    @Override
+    public void start() {
         content.setAlpha(0f);
         content.post(() -> {
             placeClock();
@@ -96,7 +104,13 @@ final class ClockScene {
         if (wallpaperFile != null && !wallpaperShown) loadWallpaper();
     }
 
-    void stop() {
+    @Override
+    public void close() {
+        stop();
+    }
+
+    @Override
+    public void stop() {
         handler.removeCallbacksAndMessages(null);   // the tick and any glow steps still queued
         content.animate().cancel();
         wallpaperGeneration++;   // a decode still running must not attach its picture to a stopped scene

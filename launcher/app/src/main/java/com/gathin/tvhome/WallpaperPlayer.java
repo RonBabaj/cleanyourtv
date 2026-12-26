@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.PorterDuff;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -32,7 +33,9 @@ import java.util.concurrent.Executors;
 /** Displays and rotates a theme's local wallpaper images while Home is visible. */
 final class WallpaperPlayer {
     private final FrameLayout root;
-    private final ImageView image;
+    private final LandView image;
+    /** wallpaper_land: the rocks that stand on a picture's bare land, by the picture's file name. */
+    private final Map<String, float[][]> lands;
     private final int backgroundColor;
     private final List<File> files;
     private final long interval;
@@ -63,16 +66,29 @@ final class WallpaperPlayer {
     private int[] sun;
 
     WallpaperPlayer(Context context, FrameLayout root, Config config) {
+        this(context, root, config, null, config.wallpaperCaptions);
+    }
+
+    /**
+     * The lock screen's: one picture that stays, or, when {@code only} is null, Home's own collection carrying on from the
+     * picture Home shows. No captions.
+     */
+    static WallpaperPlayer forLock(Context context, FrameLayout root, Config config, File only) {
+        return new WallpaperPlayer(context, root, config, only, false);
+    }
+
+    private WallpaperPlayer(Context context, FrameLayout root, Config config, File only, boolean captions) {
         this.root = root;
         backgroundColor = config.backgroundColor;
-        files = new ArrayList<>(config.wallpapers);
+        files = new ArrayList<>(only == null ? config.wallpapers : Collections.singletonList(only));
         interval = config.wallpaperRotationMinutes * 60_000L;
         bitmapConfig = config.wallpaperTrueColor ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
         // The dim is painted into the picture (decode), so no full-screen shade layer is drawn on every frame.
         dimColor = config.wallpaperDim > 0 ? (config.wallpaperDim * 255 / 100) << 24 : 0;
         order = config.wallpaperOrder;
-        preferences = context.getSharedPreferences("wallpaper_rotation", Context.MODE_PRIVATE);
-        moods = config.wallpaperMoods;
+        preferences = context.getSharedPreferences(
+                only == null ? "wallpaper_rotation" : "lock_wallpaper", Context.MODE_PRIVATE);   // never Home's place
+        moods = only == null ? config.wallpaperMoods : Collections.emptyMap();
         latitude = moods.isEmpty() ? "" : context.getString(R.string.latitude);
         longitude = moods.isEmpty() ? "" : context.getString(R.string.longitude);
         // Playback state belongs to one collection. Changing the collection starts from its first
@@ -85,13 +101,14 @@ final class WallpaperPlayer {
         DisplayMetrics metrics = context.getResources().getDisplayMetrics();
         width = metrics.widthPixels;
         height = metrics.heightPixels;
-        image = new ImageView(context);
+        lands = config.wallpaperLand;
+        image = new LandView(context);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        names = config.wallpaperCaptions && config.wallpaperEnabled && !files.isEmpty()
+        names = captions && config.wallpaperEnabled && !files.isEmpty()
                 ? WallpaperCaptions.read(files.get(0).getParentFile()) : Collections.emptyMap();
         caption = names.isEmpty() ? null : makeCaption(context, root);
-        if (config.wallpaperEnabled && !files.isEmpty()) {
+        if ((only != null || config.wallpaperEnabled) && !files.isEmpty()) {
             root.addView(image, 0, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             showFirst();
@@ -109,7 +126,7 @@ final class WallpaperPlayer {
         File first = WallpaperRotation.find(playable, previous);
         if (first == null) first = WallpaperRotation.pick(playable, previous, order, random);
         while (first != null) {
-            Bitmap bitmap = decode(first);
+            Scene bitmap = load(first);
             if (bitmap != null) {
                 show(bitmap);
                 // The picture covers the whole screen: the root's plain colour under it is overdraw.
@@ -135,12 +152,13 @@ final class WallpaperPlayer {
 
     void stop() {
         active = false;
+        image.settle();
     }
 
     /** Drops the wallpaper texture when Home is hidden and Android asks the process to free memory. */
     void releaseForMemoryPressure() {
         if (current == null) return;
-        image.setImageDrawable(null);
+        image.clear();
         // The renderer may still have a queued frame that references this hardware bitmap. Drop our references and
         // let Android reclaim its native buffer after rendering releases it instead of recycling it mid-frame.
         current = null;
@@ -157,6 +175,23 @@ final class WallpaperPlayer {
             sun = WallpaperMood.sun(sunDay, latitude, longitude, ZoneId.systemDefault());
         }
         return WallpaperMood.select(files, moods, WallpaperMood.timeOfDay(now.getHour() * 60 + now.getMinute(), sun[0], sun[1]));
+    }
+
+    /** The focused app changed: a picture with rocks of its own rebuilds them for that app (wallpaper_land). */
+    void shape(String app, boolean animated) {
+        image.shape(app, animated);
+    }
+
+    /** The picture on screen, or null. */
+    File shown() {
+        return WallpaperRotation.find(files, displayed);
+    }
+
+    /** The picture on screen has stars that turn into a word (LandStars). */
+    boolean hasStars() {
+        float[][] rows = lands.get(displayed);
+        if (rows != null) for (float[] row : rows) if (LandStars.isStars(row)) return true;
+        return false;
     }
 
     void close() {
@@ -179,11 +214,11 @@ final class WallpaperPlayer {
         File next = selected;
         loading = true;
         decoder.execute(() -> {
-            Bitmap bitmap = decode(next);
+            Scene bitmap = load(next);
             root.post(() -> {
                 loading = false;
                 if (closed || !active) {
-                    if (bitmap != null) bitmap.recycle();
+                    if (bitmap != null) bitmap.land.recycle();
                     return;
                 }
                 if (bitmap == null) {
@@ -260,13 +295,82 @@ final class WallpaperPlayer {
     }
 
     /** Puts a picture on screen and releases the previous one after a frame has drawn the new one. */
-    private void show(Bitmap bitmap) {
+    private void show(Scene scene) {
+        Bitmap bitmap = scene.land;
         Bitmap old = current;
         current = bitmap;
         // The wallpaper covers the whole root; avoid drawing the fallback colour under it.
         root.setBackground(null);
-        image.setImageBitmap(bitmap);
+        image.show(bitmap, scene.rows, scene.strips);
         if (old != null && old != bitmap) image.postDelayed(old::recycle, 500);
+    }
+
+    /** What a picture needs on screen: itself, or its bare base with the ground and rocks to build on it. */
+    private static final class Scene {
+        final Bitmap land;
+        final float[][] rows;
+        final Bitmap[] strips;
+
+        Scene(Bitmap land, float[][] rows, Bitmap[] strips) {
+            this.land = land;
+            this.rows = rows;
+            this.strips = strips;
+        }
+    }
+
+    /**
+     * A picture listed in wallpaper_land comes with up to three more files: "_name.jpg", the picture without its land,
+     * "_name.webp", the rocks' stone in strips, and "_name.ground.webp", its layers of ground. Without one it needs, the
+     * picture is shown as the finished one it is.
+     */
+    private Scene load(File file) {
+        float[][] rows = lands.get(file.getName());
+        if (rows != null) {
+            String base = "_" + file.getName().replaceFirst("\\.[^.]+$", "");
+            Bitmap[] strips = new Bitmap[rows.length];
+            Bitmap land = cut(new File(file.getParentFile(), base + ".webp"), rows, false, strips)
+                    && cut(new File(file.getParentFile(), base + ".ground.webp"), rows, true, strips)
+                    ? decode(new File(file.getParentFile(), base + ".jpg")) : null;
+            if (land != null) return new Scene(land, rows, strips);
+        }
+        Bitmap whole = decode(file);
+        return whole == null ? null : new Scene(whole, null, null);
+    }
+
+    /** Cuts the rocks' strips, or the ground's, out of their sheet: numbers 6 to 8 of a row are top, width and height. */
+    private boolean cut(File file, float[][] rows, boolean ground, Bitmap[] strips) {
+        Bitmap sheet = null;
+        try {
+            for (int i = 0; i < rows.length; i++) {
+                boolean rock = !LandGround.isLayer(rows[i]) && !LandStars.isStars(rows[i]) && !LandStars.isBeam(rows[i]);
+                if (rock == ground) continue;
+                if (sheet == null) sheet = sheet(file);
+                if (sheet == null) return false;
+                int top = (int) rows[i][6], wide = (int) rows[i][7], high = (int) rows[i][8];
+                if (dimColor != 0 && !LandStars.isStars(rows[i]) && !LandStars.isBeam(rows[i])) {   // light stays bright
+                    Canvas canvas = new Canvas(sheet);
+                    canvas.clipRect(0, top, wide, top + high);
+                    canvas.drawColor(dimColor, PorterDuff.Mode.SRC_ATOP);
+                }
+                Bitmap strip = Bitmap.createBitmap(sheet, 0, top, wide, high);
+                Bitmap gpu = strip.copy(Bitmap.Config.HARDWARE, false);
+                strips[i] = gpu == null ? strip : gpu;
+                if (gpu != null && strip != sheet) strip.recycle();
+            }
+            return true;
+        } catch (Exception | OutOfMemoryError failure) {
+            return false;
+        }
+    }
+
+    private Bitmap sheet(File file) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getPath(), options);
+        if (options.outWidth <= 0 || !WallpaperSize.accepted(options.outWidth, options.outHeight)) return null;
+        options.inJustDecodeBounds = false;
+        options.inMutable = dimColor != 0;
+        return BitmapFactory.decodeFile(file.getPath(), options);
     }
 
     private Bitmap decode(File file) {

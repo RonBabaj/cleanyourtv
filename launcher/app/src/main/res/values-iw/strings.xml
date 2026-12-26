@@ -117,6 +117,8 @@
     </plurals>
     <string name="greeting_with_name">%1$s, %2$s</string>
     <string name="rows_below_dock_label">שורות מתחת לשורת המועדפים</string>
+    <string name="dock_add_label">הוסף</string>
+    <string name="dock_add_name">הוסף קיצור דרך</string>
     <string name="wallpaper_label">טפט</string>
     <string name="wallpaper_state">טפט: %1$s</string>
     <string name="wallpaper_none">ללא</string>
@@ -152,4 +154,21 @@
     <string name="clock_format_system">מערכת</string>
     <string name="clock_format_12">12 שעות</string>
     <string name="clock_format_24">24 שעות</string>
+    <string name="lock_screen">מסך נעילה</string>
+    <string name="lock_help">מופיע כשהטלוויזיה לא בשימוש. כל כפתור בשלט סוגר אותו.</string>
+    <string name="lock_presets">מוכנים מראש</string>
+    <string name="lock_wallpaper_home">כמו במסך הבית</string>
+    <string name="lock_wallpaper_black">שחור</string>
+    <string name="lock_style">שעון</string>
+    <string name="lock_style_big">גדול</string>
+    <string name="lock_style_corner">בפינה</string>
+    <string name="lock_style_stacked">בשורות</string>
+    <string name="lock_style_line">שורה</string>
+    <string name="lock_style_drift">נודד</string>
+    <string name="lock_color">צבע</string>
+    <string name="lock_color_matched">תואם</string>
+    <string name="lock_color_white">לבן</string>
+    <string name="lock_color_orange">כתום</string>
+    <string name="lock_after">אחרי דקות ללא שימוש</string>
+    <string name="lock_preview">לנסות עכשיו</string>
 </resources>
